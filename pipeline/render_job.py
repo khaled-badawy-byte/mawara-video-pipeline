@@ -203,6 +203,7 @@ def scene_shots(seg, clips, work, n, d):
         motion = MOTIONS[(idx + j * 3) % len(MOTIONS)]
         off = 1.0 + ((idx * 3 + j * 5) % 6) * 1.1
         p = os.path.join(work, f"v{idx:02d}_{j}.mp4")
+        print(f"  shot scene {idx} #{j} src={os.path.basename(src) if src else 'NONE'} d={dur_j:.2f} motion={motion} off={off}")
         shot(src, dur_j, p, motion, off)
         parts.append(p)
         if j: plan.append(((idx + j) % 3 == 0))
