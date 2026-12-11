@@ -90,7 +90,8 @@ def shelf_pick(query, used, min_luma):
     if not os.path.exists(path) and not ensure_shelf(): return None, None
     try: idx = json.load(open(path, encoding="utf-8"))
     except Exception: return None, None
-    qw = {w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3}
+    stop = {"night","dark","video","aerial","view","person","shot","footage","close","blurry","abstract"}
+    qw = {w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3 and w not in stop}
     if not qw: return None, None
     scored = []
     for c in idx.get("clips", []):
@@ -99,7 +100,7 @@ def shelf_pick(query, used, min_luma):
         if not os.path.exists(f): continue
         tags = {t.lower() for t in c.get("tags", [])}
         hits = len(qw & tags)
-        if hits: scored.append((hits, c, f))
+        if hits >= 2 or (hits == 1 and len(qw) <= 2): scored.append((hits, c, f))
     scored.sort(key=lambda x: -x[0])
     for hits, c, f in scored[:3]:
         if mean_luma(f) >= min_luma:
