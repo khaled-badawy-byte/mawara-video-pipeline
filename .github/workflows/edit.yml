@@ -58,6 +58,24 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ github.event.inputs.chat_id }}
         run: python pipeline/tg_send_edit.py --file /tmp/out.mp4 --chat-id "$CHAT_ID" --report /tmp/report.json
+      - name: say it failed
+        if: failure() && github.event.inputs.chat_id != 'none'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ github.event.inputs.chat_id }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          tok = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat = os.environ["CHAT_ID"]
+          text = "التعديل ما كمّلش. جرّب تبعت الفيديو تاني، ولو اتكرر هبص على السبب وأرجعلك."
+          req = urllib.request.Request(
+              f"https://api.telegram.org/bot{tok}/sendMessage",
+              data=json.dumps({"chat_id": chat, "text": text}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          print(urllib.request.urlopen(req, timeout=60).status)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: edit, path: "/tmp/out.mp4", if-no-files-found: warn, retention-days: 3 }
