@@ -117,12 +117,86 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             ev.append(f"Dialogue: 2,{ass_time(c['s'])},{ass_time(c['e'])},Word,,0,0,0,,{c['w']}")
     open(path, "w", encoding="utf-8").write(head + "\n".join(ev) + "\n")
 
-def scene_clip(src, d, out):
-    vf = (f"scale={W+128}:{H+72}:force_original_aspect_ratio=increase,"
-          f"crop={W}:{H}:x='(in_w-{W})/2+22*sin(t/5)':y='(in_h-{H})/2+12*cos(t/6)',"
-          f"eq=contrast=1.06:saturation=1.03:brightness=-0.02,vignette=angle=PI/5,fps={FPS},format=yuv420p")
-    run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss","1.0","-t",f"{d:.3f}","-i",src,
+GRADE = ("eq=contrast=1.07:saturation=1.05:brightness=-0.02,vignette=angle=PI/5,"
+         f"fps={FPS},format=yuv420p")
+
+def shot(src, d, out, motion, off=0.0):
+    """One shot with real camera motion: pans crop across an over-scaled frame,
+    push/pull use zoompan. off shifts the source so two shots never show the same
+    moment of the same clip."""
+    d = max(0.4, d)
+    if motion in ("push", "pull"):
+        z = (f"1+0.11*on/{max(1,int(d*FPS))}" if motion == "push"
+             else f"1.11-0.11*on/{max(1,int(d*FPS))}")
+        vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+              f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},{GRADE}")
+        run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
+             "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","18",out])
+        return
+    pad = 1.16
+    sw, sh = int(W*pad), int(H*pad)
+    if motion == "left":   x, y = f"(in_w-{W})*(1-t/{d:.3f})", f"(in_h-{H})/2"
+    elif motion == "right": x, y = f"(in_w-{W})*(t/{d:.3f})", f"(in_h-{H})/2"
+    elif motion == "up":    x, y = f"(in_w-{W})/2", f"(in_h-{H})*(1-t/{d:.3f})"
+    else:                   x, y = f"(in_w-{W})/2", f"(in_h-{H})*(t/{d:.3f})"
+    vf = (f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+          f"crop={W}:{H}:x='{x}':y='{y}',{GRADE}")
+    run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
          "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","18",out])
+
+MOTIONS = ["left", "push", "right", "up", "pull", "down"]
+
+def xfade(a, b, out, dur=0.22):
+    da = dur(a)
+    off = max(0.1, da - dur)
+    run(["ffmpeg","-y","-loglevel","error","-i",a,"-i",b,"-filter_complex",
+         f"[0:v][1:v]xfade=transition=fade:duration={dur}:offset={off:.3f}[v]",
+         "-map","[v]","-c:v","libx264","-preset","veryfast","-crf","18",out])
+
+def assemble_shots(parts, out, crossfade_plan):
+    cur = parts[0]
+    for k, nxt in enumerate(parts[1:], start=1):
+        tmp = out + f".p{k}.mp4"
+        if crossfade_plan[k-1]:
+            xfade(cur, nxt, tmp)
+        else:
+            lf = out + f".l{k}.txt"
+            open(lf,"w").write("file '" + cur + "'\nfile '" + nxt + "'\n")
+            run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",lf,"-c","copy",tmp])
+        cur = tmp
+    run(["ffmpeg","-y","-loglevel","error","-i",cur,"-c","copy",out])
+
+def scene_shots(seg, clips, work, n, d):
+    """Split a scene into 2-3 shots of uneven length, cut at word boundaries,
+    alternating clips and camera moves."""
+    words = seg.get("words") or []
+    idx = seg["i"]
+    want = 2 if d < 6.5 else (3 if d > 10.5 else (2 + (idx % 2)))
+    want = max(1, min(want, max(1, len(words) - 1)))
+    cuts = [w["s"] - seg["start"] for w in words if 0.9 < w["s"] - seg["start"] < d - 0.9]
+    picks = []
+    for k in range(1, want):
+        target = d * k / want + (((idx * 7 + k * 13) % 5) - 2) * 0.22
+        picks.append(min(cuts, key=lambda c: abs(c - target)) if cuts else target)
+    bounds = [0.0] + sorted(picks) + [d]
+    primary = clips.get(f"s{idx:02d}.mp4")
+    secondary = clips.get(f"s{idx:02d}b.mp4")
+    parts, plan = [], []
+    for j in range(len(bounds) - 1):
+        dur_j = bounds[j+1] - bounds[j]
+        src = secondary if (secondary and j % 2 == 1) else primary
+        motion = MOTIONS[(idx + j * 3) % len(MOTIONS)]
+        off = 1.0 + ((idx * 3 + j * 5) % 6) * 1.1
+        p = os.path.join(work, f"v{idx:02d}_{j}.mp4")
+        shot(src, dur_j, p, motion, off)
+        parts.append(p)
+        if j: plan.append(((idx + j) % 3 == 0))
+    out = os.path.join(work, f"v{idx:02d}.mp4")
+    if len(parts) == 1:
+        run(["ffmpeg","-y","-loglevel","error","-i",parts[0],"-c","copy",out])
+    else:
+        assemble_shots(parts, out, plan)
+    return out
 
 def main():
     ap = argparse.ArgumentParser()
@@ -161,13 +235,19 @@ def main():
             print(f"  scene {s['i']} was {have:.1f}s, expected {d:.1f}s -> re-rendering")
         if n == 0 and not a.no_hook:
             shots = [clips[k] for k in sorted(clips)[:HOOK_SHOTS]]
-            each = d/len(shots); parts = []
+            weights = [1.25, 0.85, 1.1, 0.8, 1.0][:len(shots)]
+            tot = sum(weights); parts = []
             for j, src in enumerate(shots):
-                p = os.path.join(a.work, f"h{j}.mp4"); scene_clip(src, each, p); parts.append(p)
+                p = os.path.join(a.work, f"h{j}.mp4")
+                shot(src, d*weights[j]/tot, p, MOTIONS[j % len(MOTIONS)], 1.0 + j*1.3); parts.append(p)
             open(os.path.join(a.work,"hl.txt"),"w").write("".join(f"file '{p}'\n" for p in parts))
             run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"hl.txt"),"-c","copy",out])
         else:
-            scene_clip(clips[s["i"]], d, out)
+            i = s["i"]
+            srcs = {f"s{i:02d}.mp4": clips[i]}
+            alt = os.path.join(a.clips, f"s{i:02d}b.mp4")
+            if os.path.exists(alt): srcs[f"s{i:02d}b.mp4"] = alt
+            scene_shots(s, srcs, a.work, n, d)
         files.append(out)
     if a.stage != "final":
         open(os.path.join(a.work,"vl.txt"),"w").write("".join(f"file '{p}'\n" for p in files))
