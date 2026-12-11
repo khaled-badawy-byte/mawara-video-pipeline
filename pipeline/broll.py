@@ -63,6 +63,30 @@ def mixkit(query, limit=6):
         time.sleep(2)
     return out
 
+SHELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shelf", "index.json")
+
+def shelf_pick(query, used, min_luma):
+    """Pick from the curated Pexels shelf by keyword overlap, before any scraping."""
+    path = os.path.abspath(SHELF)
+    if not os.path.exists(path): return None, None
+    try: idx = json.load(open(path, encoding="utf-8"))
+    except Exception: return None, None
+    qw = {w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3}
+    if not qw: return None, None
+    scored = []
+    for c in idx.get("clips", []):
+        if c["id"] in used: continue
+        f = os.path.join(os.path.dirname(path), c["file"])
+        if not os.path.exists(f): continue
+        tags = {t.lower() for t in c.get("tags", [])}
+        hits = len(qw & tags)
+        if hits: scored.append((hits, c, f))
+    scored.sort(key=lambda x: -x[0])
+    for hits, c, f in scored[:3]:
+        if mean_luma(f) >= min_luma:
+            return c, f
+    return None, None
+
 def variants(q):
     words = [w for w in re.split(r"\W+", (q or "").lower()) if w]
     out = [q]
@@ -122,9 +146,15 @@ def main():
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
         destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
-        cands = gather(s["query"], key)
-        chosen, best, score = pick(cands, used, s["query"], a.min_luma)
-        if best is None:
+        sc_clip, sc_file = shelf_pick(s["query"], used, a.min_luma)
+        if sc_file:
+            shutil.copyfile(sc_file, dest); used.add(sc_clip["id"]); picks[s["i"]] = dest
+            print(f"scene {s['i']:02d} {s['query']!r} -> shelf {sc_clip['id']} {sc_clip.get('title','')[:40]}")
+            chosen, best, score = sc_clip, None, 9.9
+        else:
+            cands = gather(s["query"], key)
+            chosen, best, score = pick(cands, used, s["query"], a.min_luma)
+        if best is None and not sc_file:
             chosen, best, score = pick(cands, used, s["query"], a.min_luma, relax=True)
         if best:
             os.replace(best, dest); used.add(chosen["id"])
