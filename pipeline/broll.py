@@ -71,6 +71,7 @@ def main():
     job = json.load(open(a.job, encoding="utf-8")); os.makedirs(a.outdir, exist_ok=True)
     key = os.environ.get("PEXELS_API_KEY", "").strip()
     picks = {}
+    used = set()
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
         if os.path.exists(dest) and probe(dest)[0] > 0:
@@ -80,15 +81,35 @@ def main():
             try: cands = pexels(s["query"], key)
             except Exception as e: print("pexels failed", e, file=sys.stderr)
         if not cands: cands = mixkit(s["query"])
-        chosen = None
+        chosen, best, best_score = None, None, -1.0
+        tried = 0
         for c in cands:
+            if c["id"] in used: continue
+            if tried >= 4: break
+            tried += 1
             tmp = "/tmp/cand.mp4"
             try: fetch(c["url"], tmp)
             except Exception: continue
             w, h, d = probe(tmp)
-            if w > h and d >= 4 and mean_luma(tmp) >= a.min_luma:
-                os.replace(tmp, dest); chosen = c; break
-        print(f"scene {s['i']:02d} {s['query']!r} -> {chosen['id'] if chosen else 'NONE'}")
+            luma = mean_luma(tmp)
+            if not (w > h and d >= 4 and luma >= a.min_luma):
+                continue
+            score = 0.0
+            if w >= 1920: score += 2.0
+            if d >= 8: score += 2.0
+            if 40 <= luma <= 200: score += 1.0
+            qwords = [x for x in re.split(r"\W+", (s["query"] or "").lower()) if len(x) > 2]
+            title = (c.get("title") or "").lower()
+            score += 2.0 * sum(1 for x in qwords if x in title) / max(1, len(qwords))
+            if score > best_score:
+                best_score, best = score, tmp
+                chosen = c
+            else:
+                try: os.remove(tmp)
+                except Exception: pass
+        if best:
+            os.replace(best, dest); used.add(chosen["id"])
+        print(f"scene {s['i']:02d} {s['query']!r} -> {chosen['id'] if chosen else 'NONE'} score={best_score:.1f}")
         if chosen: picks[s["i"]] = dest
     json.dump(picks, open(os.path.join(a.outdir, "picks.json"), "w"), indent=1)
     missing = [s["i"] for s in job["scenes"] if s["i"] not in picks]
