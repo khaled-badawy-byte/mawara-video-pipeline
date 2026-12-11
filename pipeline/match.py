@@ -21,8 +21,12 @@ CONCEPTS = {
     "سيدة": ["woman", "businesswoman"],
     "ست": ["woman"], "بنت": ["girl", "woman"], "راجل": ["man"], "رجل": ["man"],
     "ملكة": ["queen", "woman", "royal", "crown"],
-    "عملة": ["crypto", "coin", "bitcoin", "currency"],
+    # "عمله" is also the everyday word for "I made it", so the singular is left out
+    # on purpose; the plural and the named currencies carry the meaning instead.
     "عملات": ["crypto", "coin", "bitcoin", "currency"],
+    "رقمية": ["digital", "crypto", "technology"],
+    "كريبتو": ["crypto", "bitcoin"],
+    "بلوكشين": ["blockchain", "crypto", "network"],
     "بيتكوين": ["bitcoin", "crypto"],
     "فلوس": ["money", "cash", "banknotes"],
     "أموال": ["money", "cash"],
@@ -105,6 +109,8 @@ CONCEPTS = {
     "خطر": ["danger", "risk", "dark"],
     "نجاح": ["success", "growth", "sunrise"],
     "خسارة": ["loss", "decline", "rain"],
+    "جنيه": ["money", "cash", "banknotes", "pound"],
+    "دولار": ["money", "dollar", "cash"],
     "ذهب": ["gold", "luxury", "shiny"],
     "مجوهرات": ["jewelry", "gold", "diamond"],
     "قانوني": ["legal", "law", "documents"],
@@ -129,7 +135,10 @@ def concepts_for(text):
         if not w or w in STOP or len(w) < 2:
             continue
         for key, tags in CONCEPT_NORM.items():
-            if key == w or (len(key) > 3 and key in w) or (len(w) > 3 and w in key):
+            # exact, or a longer word that contains the key. A 3-letter key inside a
+            # longer word matched "عملتها" (I made it) to عملة (currency) and cut to
+            # bitcoin footage on a line about a thousand pounds.
+            if key == w or (len(key) >= 5 and key in w):
                 for t in tags:
                     out[t] = out.get(t, 0) + (2.0 if key == w else 1.0)
     return out
