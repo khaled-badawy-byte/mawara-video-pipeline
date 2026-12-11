@@ -83,16 +83,18 @@ def main():
         if not cands: cands = mixkit(s["query"])
         chosen, best, best_score = None, None, -1.0
         tried = 0
-        for c in cands:
+        for idx, c in enumerate(cands):
             if c["id"] in used: continue
             if tried >= 4: break
             tried += 1
-            tmp = "/tmp/cand.mp4"
+            tmp = f"/tmp/cand_{s['i']:02d}_{idx}.mp4"
             try: fetch(c["url"], tmp)
             except Exception: continue
             w, h, d = probe(tmp)
             luma = mean_luma(tmp)
             if not (w > h and d >= 4 and luma >= a.min_luma):
+                try: os.remove(tmp)
+                except Exception: pass
                 continue
             score = 0.0
             if w >= 1920: score += 2.0
@@ -102,8 +104,10 @@ def main():
             title = (c.get("title") or "").lower()
             score += 2.0 * sum(1 for x in qwords if x in title) / max(1, len(qwords))
             if score > best_score:
-                best_score, best = score, tmp
-                chosen = c
+                if best:
+                    try: os.remove(best)
+                    except Exception: pass
+                best_score, best, chosen = score, tmp, c
             else:
                 try: os.remove(tmp)
                 except Exception: pass
