@@ -64,7 +64,7 @@ def mixkit(query, limit=6):
     return out
 
 SHELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shelf", "index.json")
-SHELF_URL = "https://github.com/khaled-badawy-byte/mawara-video-pipeline/releases/download/shelf-v1/shelf.tgz"
+SHELF_URL = "https://github.com/khaled-badawy-byte/mawara-video-pipeline/releases/download/shelf-v2/shelf.tgz"
 
 def ensure_shelf():
     """The curated shelf is published as a release asset so the repo stays small."""
