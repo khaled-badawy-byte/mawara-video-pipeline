@@ -140,20 +140,17 @@ def shot(src, d, out, motion, off=0.0):
     moment of the same clip."""
     d = max(0.4, d)
     src = norm_src(src, os.path.dirname(out))
-    if motion in ("push", "pull"):
-        z = (f"1+0.11*on/{max(1,int(d*FPS))}" if motion == "push"
-             else f"1.11-0.11*on/{max(1,int(d*FPS))}")
-        vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-              f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},{GRADE}")
-        run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
-             "-an","-vf",vf,"-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M",out])
-        return
     pad = 1.16
     sw, sh = int(W*pad), int(H*pad)
-    if motion == "left":   x, y = f"(in_w-{W})*(1-t/{d:.3f})", f"(in_h-{H})/2"
-    elif motion == "right": x, y = f"(in_w-{W})*(t/{d:.3f})", f"(in_h-{H})/2"
-    elif motion == "up":    x, y = f"(in_w-{W})/2", f"(in_h-{H})*(1-t/{d:.3f})"
-    else:                   x, y = f"(in_w-{W})/2", f"(in_h-{H})*(t/{d:.3f})"
+    # zoompan made a push/pull cost ~10x a pan, and it is what blew the 45-minute
+    # runner limit, so every move is now an animated crop: four directions plus
+    # two diagonals, all cheap.
+    if motion == "left":     x, y = f"(in_w-{W})*(1-t/{d:.3f})", f"(in_h-{H})/2"
+    elif motion == "right":  x, y = f"(in_w-{W})*(t/{d:.3f})", f"(in_h-{H})/2"
+    elif motion == "up":     x, y = f"(in_w-{W})/2", f"(in_h-{H})*(1-t/{d:.3f})"
+    elif motion == "push":   x, y = f"(in_w-{W})*(t/{d:.3f})", f"(in_h-{H})*(t/{d:.3f})"
+    elif motion == "pull":   x, y = f"(in_w-{W})*(1-t/{d:.3f})", f"(in_h-{H})*(1-t/{d:.3f})"
+    else:                    x, y = f"(in_w-{W})/2", f"(in_h-{H})*(t/{d:.3f})"
     vf = (f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
           f"crop={W}:{H}:x='{x}':y='{y}',{GRADE}")
     run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
@@ -187,9 +184,10 @@ def scene_shots(seg, clips, work, n, d):
     alternating clips and camera moves."""
     words = seg.get("words") or []
     idx = seg["i"]
-    want = 1 if d < 5.5 else (2 if d < 11.0 else 3)
+    want = 1 if d < 5.0 else (2 if d < 12.5 else 3)
     want = max(1, min(want, max(1, len(words) - 1)))
-    cuts = [w["s"] - seg["start"] for w in words if 0.9 < w["s"] - seg["start"] < d - 0.9]
+    edge = max(1.6, 0.18 * d)
+    cuts = [w["s"] - seg["start"] for w in words if edge < w["s"] - seg["start"] < d - edge]
     picks = []
     for k in range(1, want):
         target = d * k / want + (((idx * 7 + k * 13) % 5) - 2) * 0.22
@@ -244,13 +242,23 @@ def main():
     # picture: hook = several clips over the first scene, then one clip per scene
     files = []
     clips = {s["i"]: os.path.join(a.clips, f"s{s['i']:02d}.mp4") for s in tim["segments"]}
-    for n, s in enumerate(tim["segments"] if a.stage != "final" else []):
+    pending = []
+    segs = tim["segments"] if a.stage != "final" else []
+    for n, s in enumerate(segs):
         out = os.path.join(a.work, f"v{s['i']:02d}.mp4"); d = s["dur"] + GAP
         if os.path.exists(out) and os.path.getsize(out) > 50000:
             have = dur(out)
             if abs(have - d) <= 0.35:
                 files.append(out); continue
             print(f"  scene {s['i']} was {have:.1f}s, expected {d:.1f}s -> re-rendering")
+        pending.append((n, s, out, d))
+    # scenes render in parallel: the runner has more than one core and one ffmpeg
+    # per core is what keeps a 12-scene picture under the job timeout.
+    import concurrent.futures as _cf
+    workers = int(os.environ.get("RENDER_WORKERS", "2"))
+
+    def _one(item):
+        n, s, out, d = item
         if n == 0 and not a.no_hook:
             shots = [clips[k] for k in sorted(clips)[:HOOK_SHOTS]]
             weights = [1.25, 0.85, 1.1, 0.8, 1.0][:len(shots)]
@@ -267,7 +275,20 @@ def main():
             alt = os.path.join(a.clips, f"s{i:02d}b.mp4")
             if os.path.exists(alt): srcs[f"s{i:02d}b.mp4"] = alt
             scene_shots(s, srcs, a.work, n, d)
-        files.append(out)
+        return out
+
+    if pending:
+        first = [p for p in pending if p[0] == 0]
+        rest = [p for p in pending if p[0] != 0]
+        for item in first: _one(item)
+        if rest:
+            with _cf.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+                for _ in ex.map(_one, rest): pass
+        done = {p[2] for p in pending}
+        files = [os.path.join(a.work, f"v{s['i']:02d}.mp4") for s in segs
+                 if os.path.join(a.work, f"v{s['i']:02d}.mp4") in done] + files
+        order = {os.path.join(a.work, f"v{s['i']:02d}.mp4"): n for n, s in enumerate(segs)}
+        files.sort(key=lambda f: order.get(f, 0))
     if a.stage != "final":
         names = [os.path.basename(f) for f in files]
         if len(set(names)) != len(names):
