@@ -64,11 +64,30 @@ def mixkit(query, limit=6):
     return out
 
 SHELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shelf", "index.json")
+SHELF_URL = "https://github.com/khaled-badawy-byte/mawara-video-pipeline/releases/download/shelf-v1/shelf.tgz"
+
+def ensure_shelf():
+    """The curated shelf is published as a release asset so the repo stays small."""
+    root = os.path.dirname(os.path.abspath(SHELF))
+    if os.path.exists(SHELF): return True
+    try:
+        import tarfile, io
+        os.makedirs(root, exist_ok=True)
+        req = urllib.request.Request(SHELF_URL, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            blob = r.read()
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+            tf.extractall(root)
+        print("shelf downloaded", len(os.listdir(os.path.join(root, "clips"))), "clips")
+        return os.path.exists(SHELF)
+    except Exception as e:
+        print("shelf unavailable", e, file=sys.stderr)
+        return False
 
 def shelf_pick(query, used, min_luma):
     """Pick from the curated Pexels shelf by keyword overlap, before any scraping."""
     path = os.path.abspath(SHELF)
-    if not os.path.exists(path): return None, None
+    if not os.path.exists(path) and not ensure_shelf(): return None, None
     try: idx = json.load(open(path, encoding="utf-8"))
     except Exception: return None, None
     qw = {w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3}
