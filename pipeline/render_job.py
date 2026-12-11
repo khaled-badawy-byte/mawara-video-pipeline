@@ -120,11 +120,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 GRADE = ("eq=contrast=1.07:saturation=1.05:brightness=-0.02,vignette=angle=PI/5,"
          f"fps={FPS},format=yuv420p")
 
+_norm_cache = {}
+def norm_src(src, work):
+    """4K stock decodes slowly; normalise each source to 1080p once and reuse it."""
+    if src in _norm_cache: return _norm_cache[src]
+    base = os.path.join(work, "norm")
+    os.makedirs(base, exist_ok=True)
+    out = os.path.join(base, os.path.splitext(os.path.basename(src))[0] + "_1080.mp4")
+    if not (os.path.exists(out) and os.path.getsize(out) > 50000):
+        run(["ffmpeg","-y","-loglevel","error","-i",src,"-vf",
+             f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS}",
+             "-an","-c:v","libx264","-preset","ultrafast","-crf","20","-maxrate","12M","-bufsize","24M",out])
+    _norm_cache[src] = out
+    return out
+
 def shot(src, d, out, motion, off=0.0):
     """One shot with real camera motion: pans crop across an over-scaled frame,
     push/pull use zoompan. off shifts the source so two shots never show the same
     moment of the same clip."""
     d = max(0.4, d)
+    src = norm_src(src, os.path.dirname(out))
     if motion in ("push", "pull"):
         z = (f"1+0.11*on/{max(1,int(d*FPS))}" if motion == "push"
              else f"1.11-0.11*on/{max(1,int(d*FPS))}")
@@ -171,7 +186,7 @@ def scene_shots(seg, clips, work, n, d):
     alternating clips and camera moves."""
     words = seg.get("words") or []
     idx = seg["i"]
-    want = 2 if d < 6.5 else (3 if d > 10.5 else (2 + (idx % 2)))
+    want = 1 if d < 5.5 else (2 if d < 11.0 else 3)
     want = max(1, min(want, max(1, len(words) - 1)))
     cuts = [w["s"] - seg["start"] for w in words if 0.9 < w["s"] - seg["start"] < d - 0.9]
     picks = []
