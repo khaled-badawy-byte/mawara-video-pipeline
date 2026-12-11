@@ -46,6 +46,7 @@ jobs:
       - name: gate the finished file's own audio
         run: python pipeline/check_final_audio.py --video /tmp/out.mp4 --job /tmp/job.json --build /tmp/build
       - name: deliver to telegram
+        if: github.event.inputs.chat_id != 'none'
         env:
           TELEGRAM_BOT_TOKEN: "${{ secrets.TELEGRAM_BOT_TOKEN }}"
           CHAT_ID: "${{ github.event.inputs.chat_id }}"
