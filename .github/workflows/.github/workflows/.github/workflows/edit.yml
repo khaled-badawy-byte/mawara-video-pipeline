@@ -1,0 +1,63 @@
+name: edit
+# Raw footage in, an edit out: the bot hands this a video from Telegram and gets
+# back the same footage with real B-roll cut in where a line honestly matches.
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: Telegram file_id of the video he sent (empty when a url is given)
+        required: false
+        default: ""
+      video_url:
+        description: a direct video link instead of a Telegram file
+        required: false
+        default: ""
+      chat_id:
+        description: telegram chat to send the edit back to, or "none" to skip delivery
+        required: true
+        default: "none"
+      lang:
+        description: spoken language
+        required: false
+        default: ar
+permissions:
+  contents: read
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install -q --upgrade yt-dlp faster-whisper requests
+      - name: bring the footage in
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          FILE_ID: ${{ github.event.inputs.file_id }}
+          VIDEO_URL: ${{ github.event.inputs.video_url }}
+        run: |
+          mkdir -p /tmp/in
+          if [ -n "$FILE_ID" ]; then
+            python pipeline/tg_fetch.py --file-id "$FILE_ID" --out /tmp/in/source.mp4
+          else
+            yt-dlp -f "b[height<=1080]/b" --merge-output-format mp4 -o /tmp/in/source.mp4 "$VIDEO_URL"
+          fi
+          ffprobe -v error -show_entries format=duration -of default=nw=1 /tmp/in/source.mp4
+      - name: edit it
+        run: |
+          python pipeline/edit_raw_job.py --video /tmp/in/source.mp4 --out /tmp/out.mp4 \
+            --work /tmp/editwork --lang "${{ github.event.inputs.lang }}" --report /tmp/report.json
+      - name: hand it back
+        if: github.event.inputs.chat_id != 'none'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ github.event.inputs.chat_id }}
+        run: python pipeline/tg_send_edit.py --file /tmp/out.mp4 --chat-id "$CHAT_ID" --report /tmp/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: edit, path: "/tmp/out.mp4", if-no-files-found: warn, retention-days: 3 }
