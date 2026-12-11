@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Send the finished edit back with one line saying what the edit did."""
-import argparse, json, os, urllib.request
+import argparse, json, os, subprocess, urllib.request
 
 CAPTION = "النسخة المعدّلة: {cutaways} قطع B-roll من {sentences} جملة · {out_seconds} ثانية"
 
@@ -15,9 +15,19 @@ def main():
         rep = json.load(open(a.report, encoding="utf-8"))
         cap = CAPTION.format(**rep)
     size = os.path.getsize(a.file)
+    # a bot can upload at most 50 MB, so squeeze the edit down before sending
+    if size >= 45_000_000:
+        small = os.path.join(os.path.dirname(a.file) or ".", "edit_small.mp4")
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", a.file,
+               "-vf", "scale=-2:1280", "-c:v", "libx264", "-crf", "31",
+               "-preset", "veryfast", "-c:a", "aac", "-b:a", "96k", small]
+        subprocess.run(cmd, check=True)
+        print("squeezed", size, "->", os.path.getsize(small))
+        a.file = small
+        size = os.path.getsize(a.file)
     if size >= 48_000_000:
         req = urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage",
-            data=json.dumps({"chat_id": a.chat_id, "text": cap + "\nالملف كبير للتحميل هنا، هبعته على مراحل."}).encode(),
+            data=json.dumps({"chat_id": a.chat_id, "text": cap + "\nالملف طلع أكبر من حد تليجرام، خد اللينك من الـartifact: " + os.environ.get("RUN_URL", "")}).encode(),
             headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=120) as r:
             print("sendMessage:", r.status)
