@@ -2,7 +2,7 @@
 """B-roll stage for the bot. Pexels API when PEXELS_API_KEY is set (best relevance,
 free key, no card), otherwise Mixkit scraping (no key, weaker search). Landscape
 clips only, brightness floor so a dead black frame never lands in the cut."""
-import argparse, json, os, re, subprocess, sys, time, urllib.request
+import argparse, json, os, re, shutil, subprocess, sys, time, urllib.request
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 SYN = {"plane":"airplane","planes":"airplane","aircraft":"airplane","sea":"ocean","water":"ocean",
@@ -120,10 +120,34 @@ def main():
             else:
                 try: os.remove(tmp)
                 except Exception: pass
+        if best is None:
+            for idx, c in enumerate(cands):
+                if c["id"] in used: continue
+                tmp = f"/tmp/relax_{s['i']:02d}_{idx}.mp4"
+                try: fetch(c["url"], tmp)
+                except Exception: continue
+                w, h, d = probe(tmp)
+                if d < 3 or w == 0:
+                    try: os.remove(tmp)
+                    except Exception: pass
+                    continue
+                sc = (2.0 if w >= 1920 else 0.0) + (1.0 if d >= 8 else 0.0) + mean_luma(tmp) / 100.0
+                if sc > best_score:
+                    if best:
+                        try: os.remove(best)
+                        except Exception: pass
+                    best_score, best, chosen = sc, tmp, c
+                else:
+                    try: os.remove(tmp)
+                    except Exception: pass
         if best:
             os.replace(best, dest); used.add(chosen["id"])
         print(f"scene {s['i']:02d} {s['query']!r} -> {chosen['id'] if chosen else 'NONE'} score={best_score:.1f}")
         if chosen: picks[s["i"]] = dest
+        elif picks:
+            src = next(iter(picks.values()))
+            shutil.copyfile(src, dest); picks[s["i"]] = dest
+            print(f"scene {s['i']:02d} reused {os.path.basename(src)}")
     json.dump(picks, open(os.path.join(a.outdir, "picks.json"), "w"), indent=1)
     missing = [s["i"] for s in job["scenes"] if s["i"] not in picks]
     print("clips:", len(picks), "missing:", missing)
