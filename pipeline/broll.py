@@ -84,26 +84,37 @@ def ensure_shelf():
         print("shelf unavailable", e, file=sys.stderr)
         return False
 
-def shelf_pick(query, used, min_luma):
-    """Pick from the curated Pexels shelf by keyword overlap, before any scraping."""
+def shelf_pick(query, used, min_luma, text=""):
+    """Pick from the curated shelf by scoring every clip against the spoken line.
+
+    The old version only compared the search query to the tags, which is how a
+    line about a crypto queen got ocean waves: the query was generic and nothing
+    looked at the words. match.score_clip weighs the sentence's ideas, so the
+    pick follows what is actually being said.
+    """
     path = os.path.abspath(SHELF)
     if not os.path.exists(path) and not ensure_shelf(): return None, None
     try: idx = json.load(open(path, encoding="utf-8"))
     except Exception: return None, None
     stop = {"night","dark","video","aerial","view","person","shot","footage","close","blurry","abstract"}
-    qw = {w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3 and w not in stop}
-    if not qw: return None, None
+    qw = [w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 3 and w not in stop]
+    try:
+        from match import concepts_for, score_clip
+    except Exception:
+        concepts_for, score_clip = (lambda t: {}), (lambda c, w, q: (0.0, []))
+    wanted = concepts_for(text or query or "")
     scored = []
     for c in idx.get("clips", []):
         if c["id"] in used: continue
         f = os.path.join(os.path.dirname(path), c["file"])
         if not os.path.exists(f): continue
-        tags = {t.lower() for t in c.get("tags", [])}
-        hits = len(qw & tags)
-        if hits >= 2 or (hits == 1 and len(qw) <= 2): scored.append((hits, c, f))
+        sc, hit = score_clip(c, wanted, qw)
+        if sc >= 1.2:
+            scored.append((sc, hit, c, f))
     scored.sort(key=lambda x: -x[0])
-    for hits, c, f in scored[:3]:
+    for sc, hit, c, f in scored[:4]:
         if mean_luma(f) >= min_luma:
+            print(f"    shelf score {sc:.1f} {c.get('title','')[:40]} matched={','.join(hit[:3])}")
             return c, f
     return None, None
 
@@ -169,7 +180,7 @@ def main():
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
         destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
-        sc_clip, sc_file = shelf_pick(s["query"], used, a.min_luma)
+        sc_clip, sc_file = shelf_pick(s["query"], used, a.min_luma, s.get("text", ""))
         if sc_file:
             shutil.copyfile(sc_file, dest); used.add(sc_clip["id"]); picks[s["i"]] = dest
             print(f"scene {s['i']:02d} {s['query']!r} -> shelf {sc_clip['id']} {sc_clip.get('title','')[:40]}")
