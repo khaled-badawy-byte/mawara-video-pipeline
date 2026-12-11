@@ -80,6 +80,13 @@ def main():
         if key:
             try: cands = pexels(s["query"], key)
             except Exception as e: print("pexels failed", e, file=sys.stderr)
+        if len(cands) < 4:
+            words = [w for w in re.split(r"\W+", (s["query"] or "").lower()) if w]
+            for v in [" ".join(words[:2]), (words[0] if words else "")]:
+                if not v or v == s["query"]: continue
+                if len(cands) >= 4: break
+                try: cands += [c for c in mixkit(v) if c["id"] not in {x["id"] for x in cands}]
+                except Exception as e: print("mixkit variant failed", v, e, file=sys.stderr)
         if not cands: cands = mixkit(s["query"])
         chosen, best, best_score = None, None, -1.0
         tried = 0
@@ -102,7 +109,9 @@ def main():
             if 40 <= luma <= 200: score += 1.0
             qwords = [x for x in re.split(r"\W+", (s["query"] or "").lower()) if len(x) > 2]
             title = (c.get("title") or "").lower()
-            score += 2.0 * sum(1 for x in qwords if x in title) / max(1, len(qwords))
+            hits = sum(1 for x in qwords if x in title)
+            score += 4.0 * hits / max(1, len(qwords))
+            if qwords and hits == 0: score -= 1.5
             if score > best_score:
                 if best:
                     try: os.remove(best)
