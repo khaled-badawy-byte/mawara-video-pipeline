@@ -63,6 +63,54 @@ def mixkit(query, limit=6):
         time.sleep(2)
     return out
 
+def variants(q):
+    words = [w for w in re.split(r"\W+", (q or "").lower()) if w]
+    out = [q]
+    if len(words) > 2: out.append(" ".join(words[:2]))
+    if words: out.append(words[0])
+    return out
+
+def pick(cands, used, query, min_luma, relax=False):
+    best, best_score, chosen = None, -1.0, None
+    qw = [x for x in re.split(r"\W+", (query or "").lower()) if len(x) > 2]
+    for c in cands:
+        if c["id"] in used: continue
+        tmp = f"/tmp/cand_{c['id']}.mp4"
+        try: fetch(c["url"], tmp)
+        except Exception: continue
+        w, h, d = probe(tmp); luma = mean_luma(tmp)
+        ok = (d >= 3 and w > 0) if relax else (w > h and d >= 4 and luma >= min_luma)
+        if not ok:
+            try: os.remove(tmp)
+            except Exception: pass
+            continue
+        sc = (2.0 if w >= 1920 else 0.0) + (2.0 if d >= 8 else 0.0) + (1.0 if 40 <= luma <= 200 else 0.0)
+        hits = sum(1 for x in qw if x in (c.get("title") or "").lower())
+        sc += 4.0 * hits / max(1, len(qw))
+        if qw and hits == 0: sc -= 1.5
+        if sc > best_score:
+            if best:
+                try: os.remove(best)
+                except Exception: pass
+            best_score, best, chosen = sc, tmp, c
+        else:
+            try: os.remove(tmp)
+            except Exception: pass
+    return chosen, best, best_score
+
+def gather(query, key):
+    cands = []
+    if key:
+        try: cands = pexels(query, key)
+        except Exception as e: print("pexels failed", e, file=sys.stderr)
+    if not cands: cands = mixkit(query)
+    if len(cands) < 4:
+        for v in variants(query)[1:]:
+            if len(cands) >= 6: break
+            try: cands += [c for c in mixkit(v) if c["id"] not in {x["id"] for x in cands}]
+            except Exception as e: print("mixkit variant failed", v, e, file=sys.stderr)
+    return cands
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True); ap.add_argument("--outdir", required=True)
@@ -70,79 +118,24 @@ def main():
     a = ap.parse_args()
     job = json.load(open(a.job, encoding="utf-8")); os.makedirs(a.outdir, exist_ok=True)
     key = os.environ.get("PEXELS_API_KEY", "").strip()
-    picks = {}
-    used = set()
+    picks, used = {}, set()
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
-        if os.path.exists(dest) and probe(dest)[0] > 0:
-            picks[s["i"]] = dest; continue
-        cands = []
-        if key:
-            try: cands = pexels(s["query"], key)
-            except Exception as e: print("pexels failed", e, file=sys.stderr)
-        if len(cands) < 4:
-            words = [w for w in re.split(r"\W+", (s["query"] or "").lower()) if w]
-            for v in [" ".join(words[:2]), (words[0] if words else "")]:
-                if not v or v == s["query"]: continue
-                if len(cands) >= 4: break
-                try: cands += [c for c in mixkit(v) if c["id"] not in {x["id"] for x in cands}]
-                except Exception as e: print("mixkit variant failed", v, e, file=sys.stderr)
-        if not cands: cands = mixkit(s["query"])
-        chosen, best, best_score = None, None, -1.0
-        tried = 0
-        for idx, c in enumerate(cands):
-            if c["id"] in used: continue
-            if tried >= 4: break
-            tried += 1
-            tmp = f"/tmp/cand_{s['i']:02d}_{idx}.mp4"
-            try: fetch(c["url"], tmp)
-            except Exception: continue
-            w, h, d = probe(tmp)
-            luma = mean_luma(tmp)
-            if not (w > h and d >= 4 and luma >= a.min_luma):
-                try: os.remove(tmp)
-                except Exception: pass
-                continue
-            score = 0.0
-            if w >= 1920: score += 2.0
-            if d >= 8: score += 2.0
-            if 40 <= luma <= 200: score += 1.0
-            qwords = [x for x in re.split(r"\W+", (s["query"] or "").lower()) if len(x) > 2]
-            title = (c.get("title") or "").lower()
-            hits = sum(1 for x in qwords if x in title)
-            score += 4.0 * hits / max(1, len(qwords))
-            if qwords and hits == 0: score -= 1.5
-            if score > best_score:
-                if best:
-                    try: os.remove(best)
-                    except Exception: pass
-                best_score, best, chosen = score, tmp, c
-            else:
-                try: os.remove(tmp)
-                except Exception: pass
+        destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
+        cands = gather(s["query"], key)
+        chosen, best, score = pick(cands, used, s["query"], a.min_luma)
         if best is None:
-            for idx, c in enumerate(cands):
-                if c["id"] in used: continue
-                tmp = f"/tmp/relax_{s['i']:02d}_{idx}.mp4"
-                try: fetch(c["url"], tmp)
-                except Exception: continue
-                w, h, d = probe(tmp)
-                if d < 3 or w == 0:
-                    try: os.remove(tmp)
-                    except Exception: pass
-                    continue
-                sc = (2.0 if w >= 1920 else 0.0) + (1.0 if d >= 8 else 0.0) + mean_luma(tmp) / 100.0
-                if sc > best_score:
-                    if best:
-                        try: os.remove(best)
-                        except Exception: pass
-                    best_score, best, chosen = sc, tmp, c
-                else:
-                    try: os.remove(tmp)
-                    except Exception: pass
+            chosen, best, score = pick(cands, used, s["query"], a.min_luma, relax=True)
         if best:
             os.replace(best, dest); used.add(chosen["id"])
-        print(f"scene {s['i']:02d} {s['query']!r} -> {chosen['id'] if chosen else 'NONE'} score={best_score:.1f}")
+        alt_q = " ".join([w for w in re.split(r"\W+", (s["query"] or "").lower()) if len(w) > 2][1:]) or (s["query"] or "")
+        cands2 = gather(alt_q, key)
+        chosen2, best2, score2 = pick(cands2, used, s["query"], a.min_luma)
+        if best2 is None:
+            chosen2, best2, score2 = pick(cands, used, s["query"], a.min_luma, relax=True)
+        if best2:
+            os.replace(best2, destb); used.add(chosen2["id"])
+        print(f"scene {s['i']:02d} {s['query']!r} -> {chosen['id'] if chosen else 'NONE'} score={score:.1f} | alt {chosen2['id'] if chosen2 else '-'} score={score2:.1f}")
         if chosen: picks[s["i"]] = dest
         elif picks:
             src = next(iter(picks.values()))
