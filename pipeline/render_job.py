@@ -131,7 +131,7 @@ def shot(src, d, out, motion, off=0.0):
         vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
               f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},{GRADE}")
         run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
-             "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","18",out])
+             "-an","-vf",vf,"-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M",out])
         return
     pad = 1.16
     sw, sh = int(W*pad), int(H*pad)
@@ -142,7 +142,7 @@ def shot(src, d, out, motion, off=0.0):
     vf = (f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
           f"crop={W}:{H}:x='{x}':y='{y}',{GRADE}")
     run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss",f"{off:.2f}","-t",f"{d:.3f}","-i",src,
-         "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","18",out])
+         "-an","-vf",vf,"-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M",out])
 
 MOTIONS = ["left", "push", "right", "up", "pull", "down"]
 
@@ -151,7 +151,7 @@ def xfade(a, b, out, dur=0.22):
     off = max(0.1, da - dur)
     run(["ffmpeg","-y","-loglevel","error","-i",a,"-i",b,"-filter_complex",
          f"[0:v][1:v]xfade=transition=fade:duration={dur}:offset={off:.3f}[v]",
-         "-map","[v]","-c:v","libx264","-preset","veryfast","-crf","18",out])
+         "-map","[v]","-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M",out])
 
 def assemble_shots(parts, out, crossfade_plan):
     cur = parts[0]
@@ -204,13 +204,14 @@ def main():
     ap.add_argument("--clips", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="/tmp/build"); ap.add_argument("--no-hook", action="store_true")
     ap.add_argument("--stage", default="all", choices=["all","picture","final"])
+    ap.add_argument("--no-cache", action="store_true")
     a = ap.parse_args()
     job = json.load(open(a.job, encoding="utf-8"))
     tim = json.load(open(os.path.join(a.vo, "timings.json"), encoding="utf-8"))
     os.makedirs(a.work, exist_ok=True)
     cache = os.path.join(a.work, "words.json")
     t = 0.0; how = "cache"
-    if a.stage == "final" and os.path.exists(cache):
+    if os.path.exists(cache) and not a.no_cache:
         tim = json.load(open(cache, encoding="utf-8")); total = tim["total"]
         print("loaded word timings from cache, total", total)
     else:
