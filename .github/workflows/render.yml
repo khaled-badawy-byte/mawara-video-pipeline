@@ -1,0 +1,55 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      job_json:
+        description: job JSON (title + scenes)
+        required: true
+      chat_id:
+        description: telegram chat to send the video to
+        required: true
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-ui-core fonts-noto-naskh-arabic
+      - name: python deps
+        run: pip install -q faster-whisper requests
+      - name: write job
+        env: { JOB: "${{ github.event.inputs.job_json }}" }
+        run: |
+          printf '%s' "$JOB" > /tmp/job.json
+          python -c "import json;d=json.load(open('/tmp/job.json'));print('title:',d['title'],'scenes:',len(d['scenes']))"
+      - name: narration in one request, then split per scene
+        env: { GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}" }
+        run: |
+          python pipeline/gen_vo_bulk.py --job /tmp/job.json --out /tmp/vo_bulk
+          python pipeline/split_vo.py --job /tmp/job.json --audio /tmp/vo_bulk/narration.wav --outdir /tmp/vo
+      - name: gate the narration against the script
+        run: python pipeline/verify_vo.py --job /tmp/job.json --vo /tmp/vo
+      - name: b-roll
+        env: { PEXELS_API_KEY: "${{ secrets.PEXELS_API_KEY }}" }
+        run: python pipeline/broll.py --job /tmp/job.json --outdir /tmp/clips
+      - name: picture
+        run: python pipeline/render_job.py --job /tmp/job.json --vo /tmp/vo --clips /tmp/clips --out /tmp/out.mp4 --work /tmp/build --stage picture
+      - name: subtitles and mux
+        run: python pipeline/render_job.py --job /tmp/job.json --vo /tmp/vo --clips /tmp/clips --out /tmp/out.mp4 --work /tmp/build --stage final
+      - name: gate the finished file's own audio
+        run: python pipeline/check_final_audio.py --video /tmp/out.mp4 --job /tmp/job.json --build /tmp/build
+      - name: deliver to telegram
+        env:
+          TELEGRAM_BOT_TOKEN: "${{ secrets.TELEGRAM_BOT_TOKEN }}"
+          CHAT_ID: "${{ github.event.inputs.chat_id }}"
+        run: python pipeline/deliver.py --file /tmp/out.mp4 --chat-id "$CHAT_ID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: video, path: /tmp/out.mp4, if-no-files-found: warn, retention-days: 3 }
