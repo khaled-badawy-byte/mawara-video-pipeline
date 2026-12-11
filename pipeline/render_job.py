@@ -267,6 +267,10 @@ def main():
             scene_shots(s, srcs, a.work, n, d)
         files.append(out)
     if a.stage != "final":
+        names = [os.path.basename(f) for f in files]
+        if len(set(names)) != len(names):
+            raise SystemExit(f"duplicate scene outputs, refusing to assemble: {names}")
+        print("picture: assembling", len(files), "scene files", names[:4], "...")
         open(os.path.join(a.work,"vl.txt"),"w").write("".join(f"file '{p}'\n" for p in files))
         run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"vl.txt"),"-c","copy",os.path.join(a.work,"video.mp4")])
     if a.stage == "picture":
