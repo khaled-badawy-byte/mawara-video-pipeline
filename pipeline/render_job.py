@@ -177,9 +177,10 @@ def assemble_shots(parts, out, crossfade_plan):
         else:
             lf = out + f".l{k}.txt"
             open(lf,"w").write("file '" + cur + "'\nfile '" + nxt + "'\n")
-            run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",lf,"-c","copy",tmp])
+            run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",lf,
+                 "-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M","-an",tmp])
         cur = tmp
-    run(["ffmpeg","-y","-loglevel","error","-i",cur,"-c","copy",out])
+    run(["ffmpeg","-y","-loglevel","error","-i",cur,"-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M","-an",out])
 
 def scene_shots(seg, clips, work, n, d):
     """Split a scene into 2-3 shots of uneven length, cut at word boundaries,
@@ -258,7 +259,8 @@ def main():
                 p = os.path.join(a.work, f"h{j}.mp4")
                 shot(src, d*weights[j]/tot, p, MOTIONS[j % len(MOTIONS)], 1.0 + j*1.3); parts.append(p)
             open(os.path.join(a.work,"hl.txt"),"w").write("".join(f"file '{p}'\n" for p in parts))
-            run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"hl.txt"),"-c","copy",out])
+            run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"hl.txt"),
+                 "-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M","-an",out])
         else:
             i = s["i"]
             srcs = {f"s{i:02d}.mp4": clips[i]}
@@ -272,7 +274,8 @@ def main():
             raise SystemExit(f"duplicate scene outputs, refusing to assemble: {names}")
         print("picture: assembling", len(files), "scene files", names[:4], "...")
         open(os.path.join(a.work,"vl.txt"),"w").write("".join(f"file '{p}'\n" for p in files))
-        run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"vl.txt"),"-c","copy",os.path.join(a.work,"video.mp4")])
+        run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",os.path.join(a.work,"vl.txt"),
+             "-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M","-an",os.path.join(a.work,"video.mp4")])
     if a.stage == "picture":
         print("picture done"); return
     sil = os.path.join(a.work,"sil.wav")
