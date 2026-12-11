@@ -161,11 +161,11 @@ def shot(src, d, out, motion, off=0.0):
 
 MOTIONS = ["left", "push", "right", "up", "pull", "down"]
 
-def xfade(a, b, out, dur=0.22):
+def xfade(a, b, out, fade=0.22):
     da = dur(a)
-    off = max(0.1, da - dur)
+    off = max(0.1, da - fade)
     run(["ffmpeg","-y","-loglevel","error","-i",a,"-i",b,"-filter_complex",
-         f"[0:v][1:v]xfade=transition=fade:duration={dur}:offset={off:.3f}[v]",
+         f"[0:v][1:v]xfade=transition=fade:duration={fade}:offset={off:.3f}[v]",
          "-map","[v]","-c:v","libx264","-preset","ultrafast","-crf","19","-maxrate","14M","-bufsize","28M",out])
 
 def assemble_shots(parts, out, crossfade_plan):
