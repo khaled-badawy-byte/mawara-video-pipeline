@@ -3,7 +3,7 @@
 a fast-cut hook, per-scene B-roll, 720p h264/aac."""
 import argparse, json, os, subprocess, sys, difflib, re
 
-W, H, FPS, GAP = 1280, 720, 30, 0.25
+W, H, FPS, GAP = 1920, 1080, 30, 0.25
 FONT = "Noto Sans Arabic"
 HOOK_SHOTS = 5
 
@@ -89,7 +89,7 @@ def chunk_words(words, max_words=3, min_words=2):
     for c in chunks:
         out.append({"w": " ".join(x["w"] for x in c), "s": c[0]["s"], "e": max(c[-1]["e"], c[0]["s"]+0.35)})
     for k in range(len(out)-1):
-        out[k]["e"] = max(out[k]["s"]+0.25, min(out[k]["e"], out[k+1]["s"]))
+        out[k]["e"] = max(out[k]["s"]+0.30, min(out[k]["e"], out[k+1]["s"]))
     return out
 
 def build_ass(path, segs, cards, title, total):
@@ -102,9 +102,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Word,{FONT},46,&H00FFFFFF,&H00FFFFFF,&H00121212,&H90000000,-1,0,0,0,100,100,0,0,1,3.2,1.6,2,60,60,52,1
-Style: Card,{FONT},34,&H0000E5FF,&H0000E5FF,&H00000000,&HC8000000,-1,0,0,0,100,100,0,0,3,6,0,7,54,54,48,1
-Style: Brand,{FONT},24,&H00D0D0D0,&H00D0D0D0,&H00000000,&H60000000,0,0,0,0,100,100,0,0,1,1,0,9,40,40,26,1
+Style: Word,{FONT},62,&H00FFFFFF,&H00FFFFFF,&H00121212,&H90000000,-1,0,0,0,100,100,0,0,1,3.2,1.6,2,80,80,84,1
+Style: Card,{FONT},46,&H0000E5FF,&H0000E5FF,&H00000000,&HC8000000,-1,0,0,0,100,100,0,0,3,6,0,7,72,72,64,1
+Style: Brand,{FONT},32,&H00D0D0D0,&H00D0D0D0,&H00000000,&H60000000,0,0,0,0,100,100,0,0,1,1,0,9,54,54,34,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -122,7 +122,7 @@ def scene_clip(src, d, out):
           f"crop={W}:{H}:x='(in_w-{W})/2+22*sin(t/5)':y='(in_h-{H})/2+12*cos(t/6)',"
           f"eq=contrast=1.06:saturation=1.03:brightness=-0.02,vignette=angle=PI/5,fps={FPS},format=yuv420p")
     run(["ffmpeg","-y","-loglevel","error","-stream_loop","-1","-ss","1.0","-t",f"{d:.3f}","-i",src,
-         "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","20",out])
+         "-an","-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","18",out])
 
 def main():
     ap = argparse.ArgumentParser()
@@ -184,7 +184,7 @@ def main():
     ass = os.path.join(a.work,"subs.ass"); build_ass(ass, tim["segments"], None, job["title"], total)
     run(["ffmpeg","-y","-loglevel","error","-i",os.path.join(a.work,"video.mp4"),"-i",os.path.join(a.work,"audio.m4a"),
          "-filter_complex",f"[0:v]ass={ass},fade=t=in:st=0:d=0.5[v]","-map","[v]","-map","1:a",
-         "-c:v","libx264","-preset","veryfast","-crf","24","-c:a","aac","-b:a","160k",
+         "-c:v","libx264","-preset","medium","-crf","21","-c:a","aac","-b:a","160k",
          "-movflags","+faststart","-shortest",a.out])
     print("rendered", a.out, os.path.getsize(a.out)//1024, "KB", round(total,1), "s")
 
