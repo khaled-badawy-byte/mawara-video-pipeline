@@ -117,8 +117,11 @@ def variants(q):
 def pick(cands, used, query, min_luma, relax=False):
     best, best_score, chosen = None, -1.0, None
     qw = [x for x in re.split(r"\W+", (query or "").lower()) if len(x) > 2]
+    tried = 0
     for c in cands:
         if c["id"] in used: continue
+        if tried >= 2: break
+        tried += 1
         tmp = f"/tmp/cand_{c['id']}.mp4"
         try: fetch(c["url"], tmp)
         except Exception: continue
@@ -178,6 +181,10 @@ def main():
             chosen, best, score = pick(cands, used, s["query"], a.min_luma, relax=True)
         if best:
             os.replace(best, dest); used.add(chosen["id"])
+        if sc_file:
+            shutil.copyfile(sc_file, destb)
+            print(f"scene {s['i']:02d} alt from shelf")
+            continue
         alt_q = " ".join([w for w in re.split(r"\W+", (s["query"] or "").lower()) if len(w) > 2][1:]) or (s["query"] or "")
         cands2 = gather(alt_q, key)
         chosen2, best2, score2 = pick(cands2, used, s["query"], a.min_luma)
