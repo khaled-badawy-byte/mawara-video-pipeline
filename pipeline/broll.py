@@ -125,6 +125,23 @@ def variants(q):
     if words: out.append(words[0])
     return out
 
+def retry_query(text, query):
+    """A second query for a scene whose best clip scored low.
+
+    Built from the sentence's own ideas rather than from the stock query the
+    writer guessed, so the retry asks for what the line actually says.
+    """
+    try:
+        from match import concepts_for
+        tags = sorted(concepts_for(text or "").items(), key=lambda kv: -kv[1])
+        q = " ".join(t for t, _ in tags[:3])
+        if q:
+            return q
+    except Exception:
+        pass
+    words = [w for w in re.split(r"\W+", (query or "").lower()) if len(w) > 2]
+    return " ".join(words[1:]) or (query or "")
+
 def pick(cands, used, query, min_luma, relax=False):
     best, best_score, chosen = None, -1.0, None
     qw = [x for x in re.split(r"\W+", (query or "").lower()) if len(x) > 2]
@@ -173,10 +190,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True); ap.add_argument("--outdir", required=True)
     ap.add_argument("--min-luma", type=float, default=22.0)
+    ap.add_argument("--min-score", type=float, default=5.5,
+                    help="a scene whose best clip scores below this gets one retry with a different query")
     a = ap.parse_args()
     job = json.load(open(a.job, encoding="utf-8")); os.makedirs(a.outdir, exist_ok=True)
     key = os.environ.get("PEXELS_API_KEY", "").strip()
     picks, used = {}, set()
+    retried, weak = 0, 0
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
         destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
@@ -188,6 +208,19 @@ def main():
         else:
             cands = gather(s["query"], key)
             chosen, best, score = pick(cands, used, s["query"], a.min_luma)
+            if best is not None and score < a.min_score:
+                retried += 1
+                q2 = retry_query(s.get("text", ""), s["query"])
+                print(f"scene {s['i']:02d} weak {score:.1f} < {a.min_score}, retrying with {q2!r}")
+                cands_r = gather(q2, key)
+                chosen_r, best_r, score_r = pick(cands_r, used, q2, a.min_luma)
+                if best_r is not None and score_r > score:
+                    chosen, best, score = chosen_r, best_r, score_r
+                    print(f"scene {s['i']:02d} retry -> {score:.1f}")
+                else:
+                    print(f"scene {s['i']:02d} retry did not beat {score:.1f}, keeping it")
+                if score < a.min_score:
+                    weak += 1
         if best is None and not sc_file:
             chosen, best, score = pick(cands, used, s["query"], a.min_luma, relax=True)
         if best:
@@ -212,6 +245,7 @@ def main():
     json.dump(picks, open(os.path.join(a.outdir, "picks.json"), "w"), indent=1)
     missing = [s["i"] for s in job["scenes"] if s["i"] not in picks]
     print("clips:", len(picks), "missing:", missing)
+    print(f"weak matches: {retried} scenes retried, {weak} still under {a.min_score}")
     if missing: sys.exit(1)
 
 if __name__ == "__main__":
