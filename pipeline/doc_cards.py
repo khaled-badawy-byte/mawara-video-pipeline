@@ -169,10 +169,24 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spec", required=True, help="JSON list of cards")
     ap.add_argument("--outdir", required=True)
+    ap.add_argument("--job", default="",
+                    help="the chunk job; cards are keyed on the film scene number "
+                         "(scene_no) and written at the chunk's own position")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
+    # A chunk renumbers its scenes from 1, but cards are written against the
+    # film's scene numbers. Map one to the other so the right card lands on the
+    # right line whichever chunk it falls in.
+    pos_of = {}
+    if a.job:
+        jb = json.load(open(a.job, encoding="utf-8"))
+        for sc in jb["scenes"]:
+            pos_of[int(sc.get("scene_no", sc["i"]))] = int(sc["i"])
     for c in json.load(open(a.spec, encoding="utf-8")):
-        out = os.path.join(a.outdir, f"s{c['scene']:02d}.mp4")
+        if a.job and int(c["scene"]) not in pos_of:
+            continue
+        idx = pos_of.get(int(c["scene"]), int(c["scene"])) if a.job else int(c["scene"])
+        out = os.path.join(a.outdir, f"s{idx:02d}.mp4")
         kind = c.get("kind", "date")
         if kind == "date":
             card_date(c["title"], c.get("caption", ""), c.get("seconds", 8), out)
