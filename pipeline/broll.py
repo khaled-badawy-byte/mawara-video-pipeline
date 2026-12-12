@@ -244,25 +244,33 @@ def main():
             prev_dest = dest
             continue
         if job.get("story"):
-            # period mode: stock only if it names the object, never reused,
-            # never modern; otherwise hold on the previous shot
+            # period mode: live search across the free libraries for the line's
+            # own words, several candidates, best one placed - and only if it
+            # names the object, is not a woman alone, is not modern, and has not
+            # been used. Otherwise hold on the previous shot.
             from objects import objects_for as _objs, clip_carries as _carries
+            from sources import gather as _gather, woman_alone as _woman, is_modern as _modern, keys_from_env
             want = _objs(s["text"])
             got = None
-            for c in _shelf:
-                if c["id"] in _used or _is_modern(c):
-                    continue
-                if _carries(c, want):
-                    got = c
-                    break
-            if got:
-                src = os.path.join(os.path.dirname(os.path.abspath(_shelf_path)), got["file"])
-                if os.path.exists(src):
-                    shutil.copyfile(src, dest)
-                    _used.add(got["id"])
-                    print(f"scene {s['i']:02d}: stock {got['id']} for {want[:2]}")
-                    prev_dest = dest
-                    continue
+            if want:
+                cands = _gather(s.get("query", "") or " ".join(want[:2]), keys_from_env())
+                ok = [c for c in cands
+                      if c["id"] not in _used and not _woman(c) and not _modern(c) and _carries(c, want)]
+                if ok:
+                    got = ok[0]
+                    tmp = os.path.join(a.outdir, f"_dl{s['i']:02d}.mp4")
+                    try:
+                        urllib.request.urlretrieve(got["url"], tmp)
+                        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp,
+                                        "-t", "9", "-an", "-c:v", "libx264", "-preset", "veryfast",
+                                        "-crf", "22", "-pix_fmt", "yuv420p", dest], check=True)
+                        os.remove(tmp)
+                        _used.add(got["id"])
+                        print(f"scene {s['i']:02d}: {got['source']} {got['id']} for {want[:2]}")
+                        prev_dest = dest
+                        continue
+                    except Exception as e:
+                        print(f"scene {s['i']:02d}: download failed {e}")
             if prev_dest and os.path.exists(prev_dest):
                 shutil.copyfile(prev_dest, dest)
                 print(f"scene {s['i']:02d}: hold on the previous shot (no honest picture for {want[:2]})")
