@@ -4,6 +4,7 @@ a fast-cut hook, per-scene B-roll, 720p h264/aac."""
 import argparse, json, os, subprocess, sys, difflib, re
 
 from luma import mean_luma, lift_filter
+from check_audio import assert_audible
 
 W, H, FPS, GAP = 1920, 1080, 30, 0.25
 FONT = "Noto Sans Arabic"
@@ -321,6 +322,9 @@ def main():
          "-filter_complex",f"[0:v]ass={ass},fade=t=in:st=0:d=0.5[v]","-map","[v]","-map","1:a",
          "-c:v","libx264","-preset","medium","-crf","21","-c:a","aac","-b:a","160k",
          "-movflags","+faststart","-shortest",a.out])
+    # A master with no narration is the worst thing this pipeline can produce, and
+    # it happened twice: refuse to finish rather than hand over a silent video.
+    assert_audible(a.out)
     print("rendered", a.out, os.path.getsize(a.out)//1024, "KB", round(total,1), "s")
 
 if __name__ == "__main__":
