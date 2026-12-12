@@ -219,7 +219,8 @@ def period_stage(job, outdir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True); ap.add_argument("--outdir", required=True)
-    ap.add_argument("--min-luma", type=float, default=22.0)
+    ap.add_argument("--min-luma", type=float, default=55.0,
+                    help="a darker clip is refused unless it is a card or a still: it reads as a smudge at phone size")
     ap.add_argument("--min-score", type=float, default=5.5,
                     help="a scene whose best clip scores below this gets one retry with a different query")
     a = ap.parse_args()
