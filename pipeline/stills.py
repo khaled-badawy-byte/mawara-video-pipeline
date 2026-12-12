@@ -17,7 +17,10 @@ import argparse, json, os, re, sys, time, urllib.error, urllib.parse, urllib.req
 API = "https://commons.wikimedia.org/w/api.php"
 UA = "mawara-video-pipeline/1.0 (+https://github.com/khaled-badawy-byte/mawara-video-pipeline; video production)"
 LAST = {"t": 0.0}
-BAD_WORDS = ("logo", "map", "diagram", "chart", "icon", "coat of arms", "signature")
+BAD_WORDS = ("logo", "diagram", "chart", "icon", "coat of arms", "signature")
+# Subjects that must never appear in this channel's films, whatever the search.
+BANNED = ("nazi", "sturmf", "hitler", "wehrmacht", "waffen", "propaganda", "swastika",
+          "ss-", "gestapo", "himmler", "goebbels")
 
 
 def api(params):
@@ -62,7 +65,10 @@ def search(term, limit=12):
         info = (page.get("imageinfo") or [{}])[0]
         meta = info.get("extmetadata", {}) or {}
         title = page.get("title", "").replace("File:", "")
+        hay = (title + " " + str(meta.get("ImageDescription", {}).get("value", ""))).lower()
         if any(b in title.lower() for b in BAD_WORDS):
+            continue
+        if any(b in hay for b in BANNED):
             continue
         out.append({
             "title": title,
@@ -90,7 +96,8 @@ def pick(cands, objs, term=""):
     PLACES = {"bergen", "norway", "norge", "oslo", "paris", "europe", "germany",
               "france", "stavanger", "trondheim", "brussels", "belgium"}
     rare = [w.lower() for w in re.split(r"\W+", term)
-            if len(w) > 4 and w[:1].isupper() and w.lower() not in PLACES]
+            if len(w) > 4 and w[:1].isupper() and w.lower() not in PLACES
+            and not w.isdigit()]
     for c in cands:
         hay = (c["title"] + " " + c["description"]).lower()
         for o in objs:
