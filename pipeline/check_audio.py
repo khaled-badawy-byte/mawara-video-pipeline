@@ -22,6 +22,28 @@ def mean_volume(path):
     return float(m.group(1)) if m else None
 
 
+def assert_audible(path, min_mean_db=-45.0, max_gap=2.0):
+    """Raise SystemExit unless `path` carries audible narration matching the picture."""
+    info = probe(path)
+    v = [s for s in info["streams"] if s["codec_type"] == "video"]
+    au = [s for s in info["streams"] if s["codec_type"] == "audio"]
+    if not v:
+        raise SystemExit(f"FAIL {path}: no video stream")
+    if not au:
+        raise SystemExit(f"FAIL {path}: no audio stream at all - the narration never got muxed in")
+    vd = float(v[0].get("duration") or info["format"]["duration"])
+    ad = float(au[0].get("duration") or info["format"]["duration"])
+    if abs(vd - ad) > max_gap:
+        raise SystemExit(f"FAIL {path}: audio is {ad:.1f}s against {vd:.1f}s of picture")
+    mv = mean_volume(path)
+    if mv is None:
+        raise SystemExit(f"FAIL {path}: could not measure audio level")
+    if mv <= min_mean_db:
+        raise SystemExit(f"FAIL {path}: audio is silent (mean {mv} dB, floor {min_mean_db} dB)")
+    print(f"OK {path}: audio {ad:.1f}s / video {vd:.1f}s, mean {mv} dB")
+    return mv
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--file", required=True)
