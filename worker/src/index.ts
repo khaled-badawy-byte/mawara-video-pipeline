@@ -25,6 +25,7 @@ export interface Env {
   GITHUB_OWNER: string;
   GITHUB_REPO: string;
   WORKFLOW_FILE: string;
+  VS_BASE: string;
 }
 
 const TG = "https://api.telegram.org";
@@ -146,17 +147,49 @@ function wantsEpisode(text: string): boolean {
   return true;
 }
 
+// The model occasionally returns JSON that is cut off or has one broken property, and a
+// single bad answer used to end the whole request with an error message instead of a
+// video. Ask again instead of failing: the same idea almost always comes back clean.
+const REPAIR_NOTE =
+  "\n\nمهم: رجّع JSON صحيح ومكتمل، من غير أي كلام حواليه، وكل مشهد جملة واحدة قصيرة والـ query تلات كلمات إنجليزي.";
+const LONG_COUNT_NOTE =
+  "\n\nمهم جداً: الحلقة طويلة، فلازم من ٤٠ إلى ٤٦ مشهد، وكل مشهد جملة واحدة، ومجموع الكلام من ٥٠٠ إلى ٥٦٠ كلمة. ماينفعش تقل عن ٤٠ مشهد.";
+
 async function makeJob(env: Env, idea: string, long = false) {
-  const out = await gemini(env, long ? SYSTEM_PROMPT_LONG : SYSTEM_PROMPT, `Idea: ${idea}`, 0.8);
-  const job = JSON.parse(out.replace(/^```json\s*|```$/g, "").trim());
-  if (!Array.isArray(job.scenes) || job.scenes.length < 5) throw new Error("model returned a bad job");
-  job.scenes = job.scenes.map((s: any, n: number) => ({
-    i: n + 1,
-    text: String(s.text || "").trim(),
-    query: String(s.query || "dark ocean night").trim(),
-    card: s.card ? String(s.card).trim() : null,
-  }));
-  return job;
+  const sys = long ? SYSTEM_PROMPT_LONG : SYSTEM_PROMPT;
+  let last = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const note = (attempt ? (long ? LONG_COUNT_NOTE : "") + REPAIR_NOTE : "");
+    const out = await gemini(env, sys + note, `Idea: ${idea}`, attempt ? 0.4 : 0.8);
+    let job: any = null;
+    try {
+      job = JSON.parse(out.replace(/^```json\s*|```$/g, "").trim());
+    } catch (e: any) {
+      last = "json: " + String(e?.message || e);
+      console.log("makeJob retry", attempt, last);
+      continue;
+    }
+    if (!Array.isArray(job?.scenes) || job.scenes.length < 5) {
+      last = "bad job: scenes=" + (Array.isArray(job?.scenes) ? job.scenes.length : "none");
+      console.log("makeJob retry", attempt, last);
+      continue;
+    }
+    // A long episode that comes back short is the wrong product: the channel's own
+    // template is 40-46 scenes, and a 23-scene "episode" is just a long short.
+    if (long && job.scenes.length < 30) {
+      last = "too short for an episode: scenes=" + job.scenes.length;
+      console.log("makeJob retry", attempt, last);
+      continue;
+    }
+    job.scenes = job.scenes.map((s: any, n: number) => ({
+      i: n + 1,
+      text: String(s.text || "").trim(),
+      query: String(s.query || "dark ocean night").trim(),
+      card: s.card ? String(s.card).trim() : null,
+    }));
+    return job;
+  }
+  throw new Error("model returned a bad job: " + last);
 }
 
 async function dispatch(env: Env, job: any, chat_id: number | string) {
@@ -426,8 +459,73 @@ async function handleText(env: Env, chat_id: number, text: string) {
   await bumpQuota(env, chat_id);
 }
 
+// ---- video text, through the same worker the scripts page uses -------------------
+// One engine, one answer: the bot does not re-implement transcription, it calls the
+// page's own API and sends back what the page would show.
+async function vsStart(env: Env, url: string): Promise<{ ok: boolean; run_id?: number | null; slug?: string }> {
+  try {
+    const r = await fetch(`${env.VS_BASE}/api/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url, lang: "ar" }),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    if (!j?.ok) return { ok: false };
+    return { ok: true, run_id: j.run_id ?? null, slug: j.slug };
+  } catch (e: any) {
+    console.log("vsStart failed", String(e?.message || e));
+    return { ok: false };
+  }
+}
+
+function splitForTelegram(text: string, size = 3500): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size * 0.5) cut = rest.lastIndexOf(" ", size);
+    if (cut <= 0) cut = size;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+async function vsDeliver(env: Env, chat_id: number, run_id: number | null, slug: string) {
+  const page = `${env.VS_BASE}/?slug=${encodeURIComponent(slug)}`;
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 20000));
+    try {
+      const q = `${env.VS_BASE}/api/status?run_id=${run_id ?? ""}&slug=${encodeURIComponent(slug)}`;
+      const s: any = await (await fetch(q)).json();
+      if (s?.transcript_ready) {
+        const d: any = await (await fetch(`${env.VS_BASE}/api/result?slug=${encodeURIComponent(slug)}`)).json();
+        if (!d?.ok) continue;
+        const cor = d.corrected && d.corrected.ok && Array.isArray(d.corrected.paragraphs) ? d.corrected.paragraphs : null;
+        let body = "";
+        if (cor) body = cor.map((p: any) => `${p.time}  ${p.text}`).join("\n\n");
+        else body = String(d.transcript || "").split("\n").filter((l: string) => l && !l.startsWith("#") && !l.startsWith("- ")).join("\n");
+        const head = `النص جاهز 👇 ${d.title ? "\n" + d.title + "\n" : ""}`;
+        const chunks = splitForTelegram(body);
+        await sendPlain(env, chat_id, head);
+        for (let k = 0; k < Math.min(chunks.length, 8); k++) await sendPlain(env, chat_id, chunks[k]);
+        await sendPlain(env, chat_id, `التحليل الكامل والصفحة: ${page}`);
+        return;
+      }
+      if (s?.run && s.run.status === "completed") {
+        await sendPlain(env, chat_id, "التشغيل خلص من غير ما يطلع نص. غالباً اللينك محمي أو مفيش صوت فيه. جرّب لينك تاني.");
+        return;
+      }
+    } catch (e: any) {
+      console.log("vsDeliver poll failed", String(e?.message || e));
+    }
+  }
+  await sendPlain(env, chat_id, `النص لسه بيتكتب. تقدر تتابعه من هنا: ${page}`);
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: any): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/health") return new Response("ok");
     // internal proof route: runs the episode chain without telegram, same secret as the webhook
@@ -451,6 +549,35 @@ export default {
       return new Response("forbidden", { status: 403 });
     }
     const update: any = await req.json().catch(() => null);
+
+    // the two buttons under a pasted link
+    const cb = update?.callback_query;
+    if (cb) {
+      const cbChat = cb.message?.chat?.id;
+      const data = String(cb.data || "");
+      await tg(env, "answerCallbackQuery", { callback_query_id: cb.callback_query_id });
+      if (cbChat) {
+        const link = await env.QUOTA.get("pend:" + cbChat);
+        if (!link) {
+          await send(env, cbChat, "اللينك مش محفوظ عندي. ابعته تاني وأنا أسألك من جديد.");
+          return new Response("ok");
+        }
+        await env.QUOTA.delete("pend:" + cbChat);
+        if (data === "tx") {
+          const st = await vsStart(env, link);
+          if (!st.ok) {
+            await send(env, cbChat, "مش قادر أبدأ التفريغ دلوقتي. جرّب تاني بعد شوية.");
+            return new Response("ok");
+          }
+          await send(env, cbChat, "ماشي. بننزّل الصوت وبنطلع النص. هيوصلك هنا لما يخلص، وممكن ياخد دقايق على قد طول الفيديو.");
+          ctx.waitUntil(vsDeliver(env, cbChat, st.run_id, st.slug));
+        } else {
+          await send(env, cbChat, "ماشي، بنزّل الفيديو وبعدّله. خد شوية دقايق.");
+          await dispatchEdit(env, { video_url: link }, cbChat);
+        }
+      }
+      return new Response("ok");
+    }
     const msg = update?.message;
     if (!msg) return new Response("ok");
     const chat_id = msg.chat?.id;
@@ -488,17 +615,28 @@ export default {
         await send(env, chat_id, GREETING);
         return new Response("ok");
       }
-      // a bare link is footage he wants edited, not a story idea: telegram only lets a
-      // bot download files up to 20 MB, so a link is the way around that.
+      // a bare link could be footage he wants edited or a video he wants the text of.
+      // Guessing edit was a trap: he would paste a YouTube link and get a re-cut video.
+      // So ask once, with two buttons, and remember the link until he taps.
       if (/^https?:\/\/\S+$/i.test(text)) {
-        await send(env, chat_id, "استلمت اللينك. بنزّل الفيديو وأعدّله، خد شوية دقايق.");
-        await dispatchEdit(env, { video_url: text }, chat_id);
+        await env.QUOTA.put("pend:" + chat_id, text, { expirationTtl: 60 * 60 * 6 });
+        await tg(env, "sendMessage", {
+          chat_id,
+          text: "استلمت اللينك. تحب أعملك إيه فيه؟",
+          reply_markup: {
+            inline_keyboard: [[
+              { text: "نص الفيديو", callback_data: "tx" },
+              { text: "تعديل الفيديو", callback_data: "ed" },
+            ]],
+          },
+        });
         return new Response("ok");
       }
       await handleText(env, chat_id, text);
       return new Response("ok");
     } catch (e: any) {
-      await send(env, chat_id, `حصلت مشكلة: ${String(e.message || e).slice(0, 300)}`);
+      console.log("handler failed", String(e?.message || e));
+      await send(env, chat_id, "حصلت مشكلة عندي وأنا بجهّز الفيديو. ابعتلي الفكرة تاني حالاً وأنا أبدأ من جديد.");
       return new Response("ok");
     }
   },
