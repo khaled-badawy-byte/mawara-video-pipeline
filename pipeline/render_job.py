@@ -3,6 +3,8 @@
 a fast-cut hook, per-scene B-roll, 720p h264/aac."""
 import argparse, json, os, subprocess, sys, difflib, re
 
+from luma import mean_luma, lift_filter
+
 W, H, FPS, GAP = 1920, 1080, 30, 0.25
 FONT = "Noto Sans Arabic"
 HOOK_SHOTS = 5
@@ -128,8 +130,16 @@ def norm_src(src, work):
     os.makedirs(base, exist_ok=True)
     out = os.path.join(base, os.path.splitext(os.path.basename(src))[0] + "_1080.mp4")
     if not (os.path.exists(out) and os.path.getsize(out) > 50000):
-        run(["ffmpeg","-y","-loglevel","error","-i",src,"-vf",
-             f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS}",
+        # Render-level luma pass: a night clip with no mid-tones reads as a smudge
+        # at phone size, so measure it once here and lift it for every shot that
+        # uses this source. Cards and stills never come through this path.
+        y = mean_luma(src)
+        lift = lift_filter(y)
+        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS}"
+        if lift:
+            vf += "," + lift
+            print(f"    luma lift {os.path.basename(src)} meanY={y:.1f} {lift}")
+        run(["ffmpeg","-y","-loglevel","error","-i",src,"-vf",vf,
              "-an","-c:v","libx264","-preset","ultrafast","-crf","20","-maxrate","12M","-bufsize","24M",out])
     _norm_cache[src] = out
     return out
