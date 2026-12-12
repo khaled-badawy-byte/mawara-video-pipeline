@@ -24,6 +24,8 @@ def main():
     ap.add_argument("--lines-out", default="", help="text file pairing each number with its line")
     ap.add_argument("--duration", type=float, default=0.0)
     ap.add_argument("--cols", type=int, default=5)
+    ap.add_argument("--provenance", default="",
+                    help="provenance.json from the b-roll stage: where each picture came from")
     a = ap.parse_args()
 
     job = json.load(open(a.job, encoding="utf-8"))
@@ -44,6 +46,9 @@ def main():
         grab(a.video, t, p)
         thumbs.append((i, Image.open(p).convert("RGB"), s["text"]))
 
+    prov = {}
+    if a.provenance and os.path.exists(a.provenance):
+        prov = {int(k): v for k, v in json.load(open(a.provenance, encoding="utf-8")).items()}
     tw, th = thumbs[0][1].size
     label_h = 22
     cols = a.cols
@@ -54,14 +59,19 @@ def main():
         x = (n % cols) * tw
         y = (n // cols) * (th + label_h)
         sheet.paste(im, (x, y))
-        draw.text((x + 6, y + th + 4), f"{i:02d}", fill=(255, 220, 120))
+        tag = prov.get(i, {}).get("source", "")
+        draw.text((x + 6, y + th + 4), f"{i:02d} {tag}", fill=(255, 220, 120))
     sheet.save(a.out)
     print(f"contact sheet: {a.out} ({len(thumbs)} scenes, {cols}x{rows})")
 
     if a.lines_out:
         with open(a.lines_out, "w", encoding="utf-8") as f:
             for i, _, text in thumbs:
-                f.write(f"{i:02d}  {text}\n")
+                p = prov.get(i, {})
+                tag = p.get("source", "?")
+                extra = f" {p.get('id', '')}" if p.get("id") else ""
+                objs = f" [{', '.join(p.get('objects', [])[:3])}]" if p.get("objects") else ""
+                f.write(f"{i:02d}  {tag}{extra}{objs}  |  {text}\n")
         print(f"lines: {a.lines_out}")
 
 
