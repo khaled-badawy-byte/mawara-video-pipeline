@@ -212,7 +212,7 @@ def period_stage(job, outdir):
     made += len([f for f in os.listdir(outdir) if f.endswith(".mp4")])
     if os.path.exists(cards):
         subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc_cards.py"),
-                        "--spec", cards, "--outdir", outdir], check=False)
+                        "--spec", cards, "--outdir", outdir, "--job", job["_path"]], check=False)
     return made
 
 
