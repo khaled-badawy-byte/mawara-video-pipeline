@@ -12,19 +12,42 @@ because it looks authoritative and is wrong.
 Every file used carries its author and licence out in a manifest, because the
 licence has to reach the video description.
 """
-import argparse, json, os, re, sys, urllib.parse, urllib.request
+import argparse, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://commons.wikimedia.org/w/api.php"
-UA = "mawara-video-pipeline/1.0 (video production; contact via github)"
+UA = "mawara-video-pipeline/1.0 (+https://github.com/khaled-badawy-byte/mawara-video-pipeline; video production)"
+LAST = {"t": 0.0}
 BAD_WORDS = ("logo", "map", "diagram", "chart", "icon", "coat of arms", "signature")
 
 
 def api(params):
+    """One query, politely: Commons answers 429 if you hammer it."""
     params = dict(params, format="json")
     url = API + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=45) as r:
-        return json.load(r)
+    for attempt in range(4):
+        wait = 1.2 - (time.time() - LAST["t"])
+        if wait > 0:
+            time.sleep(wait)
+        LAST["t"] = time.time()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=45) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
+    return {}
+
+
+def _year(meta):
+    """The year the photo records for itself, when it records one at all."""
+    for key in ("DateTimeOriginal", "DateTime", "DateTimeDigitized"):
+        raw = str(meta.get(key, {}).get("value", ""))
+        m = re.search(r"(1[89]\d\d|20\d\d)", raw)
+        if m:
+            return int(m.group(1))
+    return 0
 
 
 def search(term, limit=12):
@@ -48,6 +71,7 @@ def search(term, limit=12):
             "page": info.get("descriptionurl", ""),
             "author": re.sub(r"<[^>]+>", "", str(meta.get("Artist", {}).get("value", "unknown"))).strip(),
             "license": str(meta.get("LicenseShortName", {}).get("value", "unknown")),
+            "year": _year(meta),
             "width": info.get("thumbwidth") or info.get("width"),
         })
     return [c for c in out if c["url"]]
@@ -81,24 +105,35 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
     ap.add_argument("--outdir", required=True)
-    ap.add_argument("--terms", required=True,
-                    help="JSON file: {scene_i: [search terms]}")
+    ap.add_argument("--terms", default="",
+                    help="JSON file: {scene_i: [search terms]}; omit to plan from the job")
+    ap.add_argument("--before-year", type=int, default=0,
+                    help="reject photos whose recorded date is after this year (0 = no filter)")
+    ap.add_argument("--skip", default="", help="comma separated scene numbers to leave empty")
     ap.add_argument("--manifest", default="")
     a = ap.parse_args()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from objects import objects_for
     job = json.load(open(a.job, encoding="utf-8"))
-    terms = json.load(open(a.terms, encoding="utf-8"))
+    terms = json.load(open(a.terms, encoding="utf-8")) if a.terms else {}
+    skip = {int(x) for x in a.skip.split(",") if x.strip().isdigit()}
     os.makedirs(a.outdir, exist_ok=True)
     used, manifest = set(), []
     for s in job["scenes"]:
-        want = terms.get(str(s["i"])) or terms.get(s["i"])
-        if not want:
-            continue
         objs = objects_for(s["text"])
+        want = terms.get(str(s["i"])) or terms.get(s["i"])
+        # No auto-planning from the scene's objects. Searching Commons for a bare
+        # object ("coffin", "jaw") returns photographs that carry the object and
+        # have nothing to do with the story - an 1880 actress's coffin for a 1970
+        # Bergen burial. Archival stills are only usable when the term is specific
+        # to this story: the actual place, building or named thing.
+        if s["i"] in skip or not want:
+            continue
         chosen = None
         for term in want:
             cands = [c for c in search(term) if c["page"] not in used]
+            if a.before_year:
+                cands = [c for c in cands if not c.get("year") or c["year"] <= a.before_year]
             chosen = pick(cands, objs, term)
             if chosen:
                 break
