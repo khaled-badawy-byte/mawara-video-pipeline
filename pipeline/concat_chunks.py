@@ -35,6 +35,8 @@ def main():
     print(f"episode: {len(a.chunks)} chunks, {got:.1f}s (sum of chunks {want:.1f}s) -> {a.out}")
     if abs(got - want) > 1.0:
         sys.exit(f"duration mismatch: {got:.1f}s vs {want:.1f}s")
+    from check_audio import assert_audible
+    assert_audible(a.out)
 
 
 if __name__ == "__main__":
