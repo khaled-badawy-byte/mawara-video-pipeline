@@ -1,0 +1,63 @@
+name: episode
+# Stitch the rendered chunks of one long episode into the finished film.
+# The bot dispatches one render run per chunk, then calls this with their ids in order.
+on:
+  workflow_dispatch:
+    inputs:
+      episode_id:
+        description: short id for this episode
+        required: true
+      run_ids:
+        description: render run ids, in order, comma separated
+        required: true
+      chat_id:
+        description: telegram chat to send the episode to, or "none"
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  concat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - name: pull the chunks in order
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS: ${{ github.event.inputs.run_ids }}
+        run: |
+          mkdir -p /tmp/chunks
+          i=0
+          for id in $(echo "$RUN_IDS" | tr ',' ' '); do
+            i=$((i+1))
+            n=$(printf '%02d' $i)
+            curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/runs/$id/artifacts" -o /tmp/arts.json
+            url=$(python3 -c "import json,sys;d=json.load(open('/tmp/arts.json'));a=[x for x in d.get('artifacts',[]) if x['name']=='video'];print(a[0]['archive_download_url'] if a else '')")
+            if [ -z "$url" ]; then echo "run $id has no video artifact"; exit 1; fi
+            curl -sL -H "Authorization: Bearer $GH_TOKEN" -o /tmp/c$n.zip "$url"
+            unzip -o -q /tmp/c$n.zip -d /tmp/x$n
+            f=$(find /tmp/x$n -name '*.mp4' | head -1)
+            if [ -z "$f" ]; then echo "run $id artifact has no mp4"; exit 1; fi
+            cp "$f" /tmp/chunks/c$n.mp4
+            echo "chunk $n <- run $id"
+          done
+          ls -l /tmp/chunks
+      - name: stitch
+        run: python pipeline/concat_chunks.py --chunks /tmp/chunks/c*.mp4 --out /tmp/episode.mp4
+      - name: deliver
+        if: github.event.inputs.chat_id != 'none'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ github.event.inputs.chat_id }}
+        run: python pipeline/deliver.py --file /tmp/episode.mp4 --chat-id "$CHAT_ID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: episode, path: "/tmp/episode.mp4", if-no-files-found: warn, retention-days: 3 }
