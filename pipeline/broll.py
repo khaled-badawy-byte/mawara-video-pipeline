@@ -226,9 +226,15 @@ def main():
     job = json.load(open(a.job, encoding="utf-8")); os.makedirs(a.outdir, exist_ok=True)
     job["_path"] = a.job
     period_stage(job, a.outdir)
+    for sc in job["scenes"]:
+        i = sc["i"]
+        if os.path.exists(os.path.join(a.outdir, f"s{i:02d}.mp4")):
+            _kind = "still" if os.path.exists(os.path.join(a.outdir, f"s{i:02d}b.mp4")) else "card"
+            _prov[i] = {"source": _kind}
     key = os.environ.get("PEXELS_API_KEY", "").strip()
     _shelf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shelf", "index.json")
     _shelf, _used, prev_dest = [], set(), None
+    _prov = {}   # scene -> where its picture came from, for the contact sheet
     if job.get("story") and os.path.exists(_shelf_path):
         _data = json.load(open(_shelf_path, encoding="utf-8"))
         _shelf = _data.get("clips", _data) if isinstance(_data, dict) else _data
@@ -266,6 +272,8 @@ def main():
                                         "-crf", "22", "-pix_fmt", "yuv420p", dest], check=True)
                         os.remove(tmp)
                         _used.add(got["id"])
+                        _prov[s["i"]] = {"source": got["source"], "id": got["id"], "url": got["url"],
+                                         "objects": want[:3]}
                         print(f"scene {s['i']:02d}: {got['source']} {got['id']} for {want[:2]}")
                         prev_dest = dest
                         continue
@@ -273,6 +281,7 @@ def main():
                         print(f"scene {s['i']:02d}: download failed {e}")
             if prev_dest and os.path.exists(prev_dest):
                 shutil.copyfile(prev_dest, dest)
+                _prov[s["i"]] = {"source": "hold", "objects": want[:3]}
                 print(f"scene {s['i']:02d}: hold on the previous shot (no honest picture for {want[:2]})")
                 continue
         destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
@@ -319,6 +328,10 @@ def main():
             shutil.copyfile(src, dest); picks[s["i"]] = dest
             print(f"scene {s['i']:02d} reused {os.path.basename(src)}")
     json.dump(picks, open(os.path.join(a.outdir, "picks.json"), "w"), indent=1)
+    if _prov:
+        json.dump(_prov, open(os.path.join(a.outdir, "provenance.json"), "w"),
+                  ensure_ascii=False, indent=1)
+        print("provenance:", {k: v["source"] for k, v in sorted(_prov.items())})
     # a clip counts if it is on disk: the period stage writes files directly
     missing = [s["i"] for s in job["scenes"]
                if not os.path.exists(os.path.join(a.outdir, f"s{s['i']:02d}.mp4"))]
