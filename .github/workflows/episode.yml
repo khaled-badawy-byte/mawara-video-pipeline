@@ -28,6 +28,23 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+      - name: wait for every chunk run to finish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS: ${{ github.event.inputs.run_ids }}
+        run: |
+          for id in $(echo "$RUN_IDS" | tr ',' ' '); do
+            for try in $(seq 1 90); do
+              st=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${{ github.repository }}/actions/runs/$id" \
+                | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('status','?')+'/'+str(d.get('conclusion')))")
+              case "$st" in
+                completed/success) echo "run $id done"; break ;;
+                completed/*) echo "run $id ended $st"; exit 1 ;;
+              esac
+              sleep 20
+            done
+          done
       - name: pull the chunks in order
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
