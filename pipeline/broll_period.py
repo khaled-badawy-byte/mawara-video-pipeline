@@ -36,6 +36,7 @@ def main():
     ap.add_argument("--anchors", required=True, help="JSON {scene: [story-specific terms]}")
     ap.add_argument("--shelf", default=os.path.join(HERE, "..", "shelf", "index.json"))
     ap.add_argument("--work", default="/tmp/broll_period")
+    ap.add_argument("--cards", default="", help="JSON spec of designed document cards")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
     stills_dir = os.path.join(a.work, "stills")
@@ -47,6 +48,11 @@ def main():
                     "--manifest", os.path.join(a.work, "stills_manifest.json")], check=False)
     subprocess.run([sys.executable, os.path.join(HERE, "stills_to_clips.py"),
                     "--stills", stills_dir, "--outdir", a.outdir, "--seconds", "9"], check=False)
+
+    if a.cards:
+        print("2. designed cards for the facts that have no photograph")
+        subprocess.run([sys.executable, os.path.join(HERE, "doc_cards.py"),
+                        "--spec", a.cards, "--outdir", a.outdir], check=False)
 
     job = json.load(open(a.job, encoding="utf-8"))
     shelf = json.load(open(a.shelf, encoding="utf-8"))
