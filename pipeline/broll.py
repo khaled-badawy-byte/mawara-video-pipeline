@@ -186,6 +186,36 @@ def gather(query, key):
             except Exception as e: print("mixkit variant failed", v, e, file=sys.stderr)
     return cands
 
+def period_stage(job, outdir):
+    """Stills and designed cards first, for a story that has a library.
+
+    A period story's pictures are the real record plus designed cards for the
+    facts; stock is the last resort, not the first. The library lives in
+    library/<story>/ with anchors.json and cards.json beside the images.
+    """
+    story = job.get("story")
+    if not story:
+        return 0
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "library", story)
+    anchors = os.path.join(lib, "anchors.json")
+    cards = os.path.join(lib, "cards.json")
+    if not os.path.exists(anchors):
+        print(f"story {story}: no library anchors, falling back to stock")
+        return 0
+    made = 0
+    stills_dir = os.path.join(outdir, "_stills")
+    os.makedirs(stills_dir, exist_ok=True)
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stills.py"),
+                    "--job", job["_path"], "--outdir", stills_dir, "--terms", anchors], check=False)
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stills_to_clips.py"),
+                    "--stills", stills_dir, "--outdir", outdir, "--seconds", "9"], check=False)
+    made += len([f for f in os.listdir(outdir) if f.endswith(".mp4")])
+    if os.path.exists(cards):
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc_cards.py"),
+                        "--spec", cards, "--outdir", outdir], check=False)
+    return made
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True); ap.add_argument("--outdir", required=True)
@@ -194,11 +224,49 @@ def main():
                     help="a scene whose best clip scores below this gets one retry with a different query")
     a = ap.parse_args()
     job = json.load(open(a.job, encoding="utf-8")); os.makedirs(a.outdir, exist_ok=True)
+    job["_path"] = a.job
+    period_stage(job, a.outdir)
     key = os.environ.get("PEXELS_API_KEY", "").strip()
+    _shelf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shelf", "index.json")
+    _shelf, _used, prev_dest = [], set(), None
+    if job.get("story") and os.path.exists(_shelf_path):
+        _data = json.load(open(_shelf_path, encoding="utf-8"))
+        _shelf = _data.get("clips", _data) if isinstance(_data, dict) else _data
+        from broll_period import is_modern as _is_modern
+    else:
+        _is_modern = lambda c: False
     picks, used = {}, set()
     retried, weak = 0, 0
     for s in job["scenes"]:
         dest = os.path.join(a.outdir, f"s{s['i']:02d}.mp4")
+        if os.path.exists(dest):
+            print(f"scene {s['i']:02d}: already has its picture from the story library")
+            prev_dest = dest
+            continue
+        if job.get("story"):
+            # period mode: stock only if it names the object, never reused,
+            # never modern; otherwise hold on the previous shot
+            from objects import objects_for as _objs, clip_carries as _carries
+            want = _objs(s["text"])
+            got = None
+            for c in _shelf:
+                if c["id"] in _used or _is_modern(c):
+                    continue
+                if _carries(c, want):
+                    got = c
+                    break
+            if got:
+                src = os.path.join(os.path.dirname(os.path.abspath(_shelf_path)), got["file"])
+                if os.path.exists(src):
+                    shutil.copyfile(src, dest)
+                    _used.add(got["id"])
+                    print(f"scene {s['i']:02d}: stock {got['id']} for {want[:2]}")
+                    prev_dest = dest
+                    continue
+            if prev_dest and os.path.exists(prev_dest):
+                shutil.copyfile(prev_dest, dest)
+                print(f"scene {s['i']:02d}: hold on the previous shot (no honest picture for {want[:2]})")
+                continue
         destb = os.path.join(a.outdir, f"s{s['i']:02d}b.mp4")
         sc_clip, sc_file = shelf_pick(s["query"], used, a.min_luma, s.get("text", ""))
         if sc_file:
