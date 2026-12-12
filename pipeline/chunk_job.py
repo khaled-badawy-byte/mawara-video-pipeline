@@ -28,7 +28,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
     ap.add_argument("--outdir", required=True)
-    ap.add_argument("--max-chars", type=int, default=3000,
+    ap.add_argument("--max-chars", type=int, default=1800,
                     help="narration characters per chunk; keep under the 4096 TTS cap")
     a = ap.parse_args()
     job = json.load(open(a.job, encoding="utf-8"))
@@ -37,7 +37,9 @@ def main():
     os.makedirs(a.outdir, exist_ok=True)
     manifest = []
     for i, part in enumerate(chunks, 1):
-        renum = [dict(s, i=n) for n, s in enumerate(part, 1)]
+        # keep the film scene number: cards and stills are keyed on it, not on
+        # the position inside the chunk
+        renum = [dict(s, i=n, scene_no=s.get("scene_no", s.get("i", n))) for n, s in enumerate(part, 1)]
         title = f"{job.get('title', 'episode')} [{i}/{len(chunks)}]"
         path = os.path.join(a.outdir, f"c{i:02d}.json")
         json.dump({"title": title, "scenes": renum},
