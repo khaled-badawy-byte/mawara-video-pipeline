@@ -311,7 +311,9 @@ def main():
             shutil.copyfile(src, dest); picks[s["i"]] = dest
             print(f"scene {s['i']:02d} reused {os.path.basename(src)}")
     json.dump(picks, open(os.path.join(a.outdir, "picks.json"), "w"), indent=1)
-    missing = [s["i"] for s in job["scenes"] if s["i"] not in picks]
+    # a clip counts if it is on disk: the period stage writes files directly
+    missing = [s["i"] for s in job["scenes"]
+               if not os.path.exists(os.path.join(a.outdir, f"s{s['i']:02d}.mp4"))]
     print("clips:", len(picks), "missing:", missing)
     print(f"weak matches: {retried} scenes retried, {weak} still under {a.min_score}")
     if missing: sys.exit(1)
