@@ -44,11 +44,20 @@ def ar(text):
     return str(text)
 
 
-def draw_rtl(d, y, text, f, fill):
+def draw_rtl(d, y, text, f, fill, right=None):
+    """Right-aligned Arabic, centred by default, or ending at `right`."""
     t = ar(text)
     w = d.textlength(t, font=f)
-    d.text(((W + w) / 2 - w, y), t, font=f, fill=fill)
+    x = ((W + w) / 2 - w) if right is None else (right - w)
+    d.text((x, y), t, font=f, fill=fill)
     return w
+
+
+def draw_list_row(d, y, text, f, fill, right):
+    """An RTL list row: the marker sits to the right of the line, where an
+    Arabic reader starts, and the text runs leftwards from it."""
+    draw_rtl(d, y, text, f, fill, right=right)
+    d.rectangle([right + 26, y + f.size * 0.52, right + 48, y + f.size * 0.52 + 7], fill=GOLD)
 
 
 def base():
@@ -84,9 +93,10 @@ def card_list(heading, items, seconds, out, per_item=None):
         y = 300
         for i in range(shown):
             alpha = min(1.0, (t - 0.4 - i * per) / 0.35)
+            # items are cream, never gold: the heading is the loudest thing on
+            # the card, and each row settles from dim to cream as it lands
             col = tuple(int(DIM[c] + (CREAM[c] - DIM[c]) * alpha) for c in range(3))
-            d.rectangle([200, y + 24, 224, y + 30], fill=GOLD if alpha > 0.9 else DIM)
-            draw_rtl(d, y, items[i], font(56), col)
+            draw_list_row(d, y, items[i], font(56), col, W - 420)
             y += 96
         w.add(im)
     w.done()
